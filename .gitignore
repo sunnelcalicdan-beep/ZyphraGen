@@ -1,0 +1,9 @@
+.env
+__pycache__/
+*.pyc
+
+data/users.json
+data/keys.json
+data/cooldowns.json
+
+data/results/*

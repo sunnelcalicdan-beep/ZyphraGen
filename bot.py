@@ -1,46 +1,40 @@
 #!/usr/bin/env python3
 """
-NELZRYZZ GEN
-Premium Generator & Utility Bot
-
+ZYPHRAGEN — Premium Generator & Tools
 Created by @nelzryzz
-Owner: @nelzryzz
+Render Web Service Edition
 """
 
 import os
 import re
 import time
 import json
+import uuid
 import base64
 import random
 import string
 import threading
-import tempfile
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Tuple
 
+import requests
 import telebot
 from telebot import types
-import requests
+from flask import Flask, jsonify
 
-
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # CONFIG
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
-ADMIN_IDS = [
-    7842341917,
-]
+ADMIN_IDS = [7842341917]
 
 OWNER_USERNAME = "@nelzryzz"
-BOT_NAME = "NELZRYZZ GEN"
-BOT_TAGLINE = "Premium Generator & Utility Bot"
-CREDIT_TEXT = "Created by @nelzryzz"
+CREDIT = "Created by @nelzryzz"
 
-KEY_PREFIX = "NELZ"
+KEY_PREFIX = "ZYG"
 DEFAULT_KEY_HOURS = 1
 
 FLOOD_COOLDOWN = 1.2
@@ -50,10 +44,9 @@ MAX_DOWNLOAD_MB = 50
 LINES_PER_GEN = 1000
 GEN_COOLDOWN = 600
 
-
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # PATHS
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -69,10 +62,9 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 STOCK_DIR.mkdir(parents=True, exist_ok=True)
 RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # CATEGORIES
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 
 CATEGORIES = {
     "amazon": {
@@ -92,7 +84,7 @@ CATEGORIES = {
         "file": "garena.txt",
     },
     "garenaa": {
-        "name": "GARENA A",
+        "name": "GARENAA",
         "file": "garenaa.txt",
     },
     "steam": {
@@ -113,58 +105,71 @@ CATEGORIES = {
     },
 }
 
-
 for category in CATEGORIES.values():
     (STOCK_DIR / category["file"]).touch(exist_ok=True)
 
+# ============================================================
+# FLASK / RENDER WEB SERVICE
+# ============================================================
 
-# ═══════════════════════════════════════════════════════════════
-# BOT
-# ═══════════════════════════════════════════════════════════════
+app = Flask(__name__)
+
+
+@app.route("/")
+def home():
+    return jsonify({
+        "status": "online",
+        "service": "ZyphraGen",
+        "owner": OWNER_USERNAME,
+        "credit": CREDIT,
+        "version": "1.0.0",
+    })
+
+
+@app.route("/health")
+def health():
+    return jsonify({
+        "status": "healthy",
+        "service": "ZyphraGen",
+    }), 200
+
+
+@app.route("/api/status")
+def api_status():
+    return jsonify({
+        "online": True,
+        "bot": "ZyphraGen",
+        "owner": OWNER_USERNAME,
+        "time": datetime.now().isoformat(),
+    })
+
+
+# ============================================================
+# TELEGRAM
+# ============================================================
 
 if not BOT_TOKEN:
     raise RuntimeError(
-        "BOT_TOKEN environment variable is missing.\n"
-        "Set BOT_TOKEN before starting the bot."
+        "BOT_TOKEN environment variable is missing. "
+        "Add BOT_TOKEN in Render Environment Variables."
     )
 
 bot = telebot.TeleBot(
     BOT_TOKEN,
-    parse_mode="HTML",
+    parse_mode="HTML"
 )
 
 _lock = threading.Lock()
 
 user_state: Dict[int, dict] = {}
 flood_last: Dict[int, float] = {}
+
 active_jobs: Dict[str, dict] = {}
 
+# ============================================================
+# STORAGE
+# ============================================================
 
-# ═══════════════════════════════════════════════════════════════
-# BRANDING
-# ═══════════════════════════════════════════════════════════════
-
-def credit_footer():
-    return (
-        "\n\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        f"✦ <b>{BOT_NAME}</b>\n"
-        f"✦ {CREDIT_TEXT}\n"
-        "━━━━━━━━━━━━━━━━━━━━"
-    )
-
-
-def header(title: str, emoji: str = "✦"):
-    return (
-        "╭━━━━━━━━━━━━━━━━━━━━╮\n"
-        f"   {emoji} <b>{title}</b>\n"
-        "╰━━━━━━━━━━━━━━━━━━━━╯"
-    )
-
-
-# ═══════════════════════════════════════════════════════════════
-# JSON STORAGE
-# ═══════════════════════════════════════════════════════════════
 
 def _load_json(path: Path, default):
     if not path.exists():
@@ -179,17 +184,13 @@ def _load_json(path: Path, default):
 
 def _save_json(path: Path, data):
     with _lock:
-        temp_path = path.with_suffix(".tmp")
-
-        with open(temp_path, "w", encoding="utf-8") as file:
+        with open(path, "w", encoding="utf-8") as file:
             json.dump(
                 data,
                 file,
                 indent=2,
-                ensure_ascii=False,
+                ensure_ascii=False
             )
-
-        os.replace(temp_path, path)
 
 
 def get_users():
@@ -216,31 +217,39 @@ def save_cooldowns(data):
     _save_json(COOLDOWN_FILE, data)
 
 
-# ═══════════════════════════════════════════════════════════════
-# USER SYSTEM
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+# HELPERS
+# ============================================================
 
-def is_admin(uid: int) -> bool:
+
+def credit_footer():
+    return f"\n\n<code>{CREDIT}</code>"
+
+
+def is_admin(uid: int):
     return uid in ADMIN_IDS
 
 
-def flood_ok(uid: int) -> bool:
+def flood_ok(uid: int):
+
     now = time.time()
+    last = flood_last.get(uid, 0)
 
-    previous = flood_last.get(uid, 0)
-
-    if now - previous < FLOOD_COOLDOWN:
+    if now - last < FLOOD_COOLDOWN:
         return False
 
     flood_last[uid] = now
+
     return True
 
 
 def ensure_user(uid: int, username: str = None):
+
     users = get_users()
     suid = str(uid)
 
     if suid not in users:
+
         users[suid] = {
             "username": username or "",
             "role": "USER",
@@ -255,14 +264,14 @@ def ensure_user(uid: int, username: str = None):
         save_users(users)
 
     else:
+
         changed = False
 
-        if username and users[suid].get("username") != username:
+        if username:
             users[suid]["username"] = username
             changed = True
 
         users[suid]["last_active"] = datetime.now().isoformat()
-        changed = True
 
         if changed:
             save_users(users)
@@ -270,34 +279,43 @@ def ensure_user(uid: int, username: str = None):
     return users[suid]
 
 
-def has_premium(uid: int) -> bool:
+def has_premium(uid: int):
+
     if is_admin(uid):
         return True
 
     user = ensure_user(uid)
 
-    return time.time() < user.get("access_until", 0)
+    return time.time() < user.get(
+        "access_until",
+        0
+    )
 
 
-def premium_left(uid: int) -> str:
+def premium_left(uid: int):
+
     if is_admin(uid):
         return "∞"
 
     user = ensure_user(uid)
 
     seconds = int(
-        user.get("access_until", 0) - time.time()
+        user.get("access_until", 0)
+        - time.time()
     )
 
     if seconds <= 0:
         return "0"
 
-    minutes, seconds = divmod(seconds, 60)
-    hours, minutes = divmod(minutes, 60)
-    days, hours = divmod(hours, 24)
+    minutes, seconds = divmod(
+        seconds,
+        60
+    )
 
-    if days:
-        return f"{days}d {hours}h"
+    hours, minutes = divmod(
+        minutes,
+        60
+    )
 
     if hours:
         return f"{hours}h {minutes}m"
@@ -305,11 +323,13 @@ def premium_left(uid: int) -> str:
     return f"{minutes}m"
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # STOCK
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 
-def stock_count(category: str) -> int:
+
+def stock_count(category: str):
+
     path = STOCK_DIR / CATEGORIES[category]["file"]
 
     if not path.exists():
@@ -319,8 +339,9 @@ def stock_count(category: str) -> int:
         path,
         "r",
         encoding="utf-8",
-        errors="ignore",
+        errors="ignore"
     ) as file:
+
         return sum(
             1
             for line in file
@@ -330,8 +351,8 @@ def stock_count(category: str) -> int:
 
 def read_stock_lines(
     category: str,
-    amount: int,
-) -> List[str]:
+    amount: int
+):
 
     path = STOCK_DIR / CATEGORIES[category]["file"]
 
@@ -339,12 +360,14 @@ def read_stock_lines(
         return []
 
     with _lock:
+
         with open(
             path,
             "r",
             encoding="utf-8",
-            errors="ignore",
+            errors="ignore"
         ) as file:
+
             lines = [
                 line.strip()
                 for line in file
@@ -360,11 +383,13 @@ def read_stock_lines(
         with open(
             path,
             "w",
-            encoding="utf-8",
+            encoding="utf-8"
         ) as file:
+
             if remaining:
                 file.write(
-                    "\n".join(remaining) + "\n"
+                    "\n".join(remaining)
+                    + "\n"
                 )
 
     return selected
@@ -372,8 +397,8 @@ def read_stock_lines(
 
 def add_stock_lines(
     category: str,
-    lines: List[str],
-) -> Tuple[int, int]:
+    lines: List[str]
+):
 
     path = STOCK_DIR / CATEGORIES[category]["file"]
 
@@ -382,12 +407,14 @@ def add_stock_lines(
         existing = set()
 
         if path.exists():
+
             with open(
                 path,
                 "r",
                 encoding="utf-8",
-                errors="ignore",
+                errors="ignore"
             ) as file:
+
                 existing = {
                     line.strip()
                     for line in file
@@ -406,37 +433,46 @@ def add_stock_lines(
                 continue
 
             if line in existing:
-                skipped += 1
-                continue
 
-            existing.add(line)
-            new_lines.append(line)
-            added += 1
+                skipped += 1
+
+            else:
+
+                existing.add(line)
+                new_lines.append(line)
+                added += 1
 
         if new_lines:
+
             with open(
                 path,
                 "a",
-                encoding="utf-8",
+                encoding="utf-8"
             ) as file:
+
                 file.write(
-                    "\n".join(new_lines) + "\n"
+                    "\n".join(new_lines)
+                    + "\n"
                 )
 
     return added, skipped
 
 
-# ═══════════════════════════════════════════════════════════════
-# KEY SYSTEM
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+# KEYS
+# ============================================================
 
-def generate_key(hours: int = DEFAULT_KEY_HOURS):
+
+def generate_key(
+    hours: int = DEFAULT_KEY_HOURS
+):
 
     def part():
         return "".join(
             random.choices(
-                string.ascii_uppercase + string.digits,
-                k=4,
+                string.ascii_uppercase
+                + string.digits,
+                k=4
             )
         )
 
@@ -462,15 +498,16 @@ def generate_key(hours: int = DEFAULT_KEY_HOURS):
     return key
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # KEYBOARDS
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 
-def main_keyboard(uid: int):
+
+def main_keyboard(uid):
 
     kb = types.ReplyKeyboardMarkup(
         row_width=2,
-        resize_keyboard=True,
+        resize_keyboard=True
     )
 
     if has_premium(uid):
@@ -482,9 +519,6 @@ def main_keyboard(uid: int):
             types.KeyboardButton(
                 "👤 MY ACCOUNT"
             ),
-        )
-
-        kb.add(
             types.KeyboardButton(
                 "🛠 TOOLS"
             ),
@@ -500,13 +534,10 @@ def main_keyboard(uid: int):
                 "🔑 REDEEM KEY"
             ),
             types.KeyboardButton(
-                "👤 MY ACCOUNT"
-            ),
-        )
-
-        kb.add(
-            types.KeyboardButton(
                 "ℹ️ HELP & GUIDE"
+            ),
+            types.KeyboardButton(
+                "👤 MY ACCOUNT"
             ),
         )
 
@@ -525,60 +556,34 @@ def tools_keyboard():
 
     kb = types.ReplyKeyboardMarkup(
         row_width=2,
-        resize_keyboard=True,
+        resize_keyboard=True
     )
 
     kb.add(
-        types.KeyboardButton("🔗 URL REMOVER"),
-        types.KeyboardButton("🧹 DUP CLEANER"),
-    )
-
-    kb.add(
-        types.KeyboardButton("🔐 PY ENCODER"),
-        types.KeyboardButton("📎 MERGE FILES"),
-    )
-
-    kb.add(
-        types.KeyboardButton("✂ SPLIT FILE"),
-        types.KeyboardButton("📥 DOWNLOAD TOOL"),
-    )
-
-    kb.add(
-        types.KeyboardButton("📡 MONITOR"),
-        types.KeyboardButton("🌐 GLOBAL CHAT"),
-    )
-
-    kb.add(
-        types.KeyboardButton("⬅ MAIN MENU")
-    )
-
-    return kb
-
-
-def admin_keyboard():
-
-    kb = types.ReplyKeyboardMarkup(
-        row_width=2,
-        resize_keyboard=True,
-    )
-
-    kb.add(
-        types.KeyboardButton("📦 ADD STOCK"),
-        types.KeyboardButton("📊 STOCK STATUS"),
-    )
-
-    kb.add(
-        types.KeyboardButton("🔑 CREATE KEY"),
-        types.KeyboardButton("🚫 REVOKE KEY"),
-    )
-
-    kb.add(
-        types.KeyboardButton("📢 BROADCAST"),
-        types.KeyboardButton("👥 USER STATS"),
-    )
-
-    kb.add(
-        types.KeyboardButton("⬅ MAIN MENU")
+        types.KeyboardButton(
+            "🔗 URL REMOVER"
+        ),
+        types.KeyboardButton(
+            "🧹 DUP CLEANER"
+        ),
+        types.KeyboardButton(
+            "🔐 PY ENCRYPTOR"
+        ),
+        types.KeyboardButton(
+            "📎 MERGE FILES"
+        ),
+        types.KeyboardButton(
+            "✂ SPLIT FILE"
+        ),
+        types.KeyboardButton(
+            "📥 DOWNLOAD TOOL"
+        ),
+        types.KeyboardButton(
+            "📡 MONITOR"
+        ),
+        types.KeyboardButton(
+            "⬅ MAIN MENU"
+        ),
     )
 
     return kb
@@ -588,7 +593,7 @@ def category_keyboard():
 
     kb = types.ReplyKeyboardMarkup(
         row_width=2,
-        resize_keyboard=True,
+        resize_keyboard=True
     )
 
     buttons = [
@@ -598,11 +603,20 @@ def category_keyboard():
         for category in CATEGORIES.values()
     ]
 
-    for index in range(0, len(buttons), 2):
-        kb.add(*buttons[index:index + 2])
+    for index in range(
+        0,
+        len(buttons),
+        2
+    ):
+
+        kb.add(
+            *buttons[index:index + 2]
+        )
 
     kb.add(
-        types.KeyboardButton("❌ CANCEL")
+        types.KeyboardButton(
+            "⬅ CANCEL"
+        )
     )
 
     return kb
@@ -612,96 +626,113 @@ def account_keyboard():
 
     kb = types.ReplyKeyboardMarkup(
         row_width=2,
-        resize_keyboard=True,
-    )
-
-    kb.add(
-        types.KeyboardButton("📈 STATISTICS"),
-        types.KeyboardButton("🔑 KEY INFO"),
-    )
-
-    kb.add(
-        types.KeyboardButton("📜 HISTORY"),
-        types.KeyboardButton("💬 FEEDBACK"),
-    )
-
-    kb.add(
-        types.KeyboardButton("⬅ MAIN MENU")
-    )
-
-    return kb
-
-
-def cancel_keyboard():
-
-    kb = types.ReplyKeyboardMarkup(
         resize_keyboard=True
     )
 
     kb.add(
-        types.KeyboardButton("❌ CANCEL")
+        types.KeyboardButton(
+            "📈 STATISTICS"
+        ),
+        types.KeyboardButton(
+            "🔑 KEY INFO"
+        ),
+        types.KeyboardButton(
+            "📜 HISTORY"
+        ),
+        types.KeyboardButton(
+            "⬅ MAIN MENU"
+        ),
     )
 
     return kb
 
 
-# ═══════════════════════════════════════════════════════════════
+def admin_keyboard():
+
+    kb = types.ReplyKeyboardMarkup(
+        row_width=2,
+        resize_keyboard=True
+    )
+
+    kb.add(
+        types.KeyboardButton(
+            "📦 ADD STOCK"
+        ),
+        types.KeyboardButton(
+            "📊 STOCK STATUS"
+        ),
+        types.KeyboardButton(
+            "🔑 CREATE KEY"
+        ),
+        types.KeyboardButton(
+            "🚫 REVOKE KEY"
+        ),
+        types.KeyboardButton(
+            "📢 BROADCAST"
+        ),
+        types.KeyboardButton(
+            "👥 USER STATS"
+        ),
+        types.KeyboardButton(
+            "⬅ MAIN MENU"
+        ),
+    )
+
+    return kb
+
+
+# ============================================================
 # START
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
     commands=["start", "help"]
 )
-def cmd_start(message):
+def start(message):
 
     uid = message.from_user.id
 
     if not flood_ok(uid):
-
         bot.reply_to(
             message,
-            "⏳ <b>PLEASE WAIT</b>\n\n"
-            "You're sending commands too quickly."
-            + credit_footer(),
+            "⏳ Please wait a moment."
+            + credit_footer()
         )
-
         return
 
     user = ensure_user(
         uid,
-        message.from_user.username,
+        message.from_user.username
     )
 
     premium = has_premium(uid)
 
-    if premium:
-        status = (
-            f"🟢 PREMIUM · "
-            f"{premium_left(uid)}"
-        )
-    else:
-        status = "🔴 LOCKED · REDEEM KEY"
-
-    name = (
-        message.from_user.first_name
-        or "User"
+    status = (
+        f"✨ PREMIUM · {premium_left(uid)}"
+        if premium
+        else "🔒 NO ACCESS"
     )
 
     text = (
-        f"{header(BOT_NAME, '✦')}\n"
-        f"<i>{BOT_TAGLINE}</i>\n\n"
+        "╭━━━━━━━━━━━━━━━━━━╮\n"
+        "     ✨ <b>ZYPHRAGEN</b> ✨\n"
+        "╰━━━━━━━━━━━━━━━━━━╯\n\n"
 
-        f"👋 <b>Welcome, {name}!</b>\n\n"
+        f"👋 Welcome, "
+        f"<b>{message.from_user.first_name or 'User'}</b>!\n\n"
 
-        "╭─ <b>ACCOUNT</b>\n"
-        f"│ 👤 ID       <code>{uid}</code>\n"
-        f"│ 🎭 ROLE     <b>{user.get('role', 'USER')}</b>\n"
-        f"│ 🔐 STATUS   {status}\n"
-        "╰────────────────────\n\n"
+        "┌─ <b>ACCOUNT</b>\n"
+        f"├ ID: <code>{uid}</code>\n"
+        f"├ ROLE: <b>{user.get('role', 'USER')}</b>\n"
+        f"└ STATUS: {status}\n"
+        "└─────────────────\n\n"
 
-        "⚡ Fast\n"
-        "🔐 Secure\n"
-        "✨ Premium\n\n"
+        "🚀 <b>Premium Generator & Tools</b>\n"
+        "🔑 Key-based access\n"
+        "📊 Database generation\n"
+        "🧰 File utilities\n"
+        "👑 Admin management\n\n"
 
         f"👑 Owner: <b>{OWNER_USERNAME}</b>"
         + credit_footer()
@@ -710,121 +741,96 @@ def cmd_start(message):
     bot.send_message(
         message.chat.id,
         text,
-        reply_markup=main_keyboard(uid),
+        reply_markup=main_keyboard(uid)
     )
 
-
-# ═══════════════════════════════════════════════════════════════
-# MAIN MENU
-# ═══════════════════════════════════════════════════════════════
 
 @bot.message_handler(
-    func=lambda m: m.text == "⬅ MAIN MENU"
+    func=lambda m:
+    m.text == "⬅ MAIN MENU"
 )
-def back_main(message):
-
-    user_state.pop(
-        message.from_user.id,
-        None,
-    )
-
-    cmd_start(message)
+def main_menu(message):
+    start(message)
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # HELP
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "ℹ️ HELP & GUIDE"
+    func=lambda m:
+    m.text == "ℹ️ HELP & GUIDE"
 )
-def help_guide(message):
+def help_menu(message):
 
     uid = message.from_user.id
 
     text = (
-        f"{header('HELP & GUIDE', 'ℹ️')}\n\n"
+        "╭━━━━━━━━━━━━━━━━━━╮\n"
+        "      ℹ️ <b>HELP</b>\n"
+        "╰━━━━━━━━━━━━━━━━━━╯\n\n"
 
-        "🔑 <b>REDEEM KEY</b>\n"
+        "🔑 <b>Redeem Key</b>\n"
         "Unlock premium access.\n\n"
 
-        "📊 <b>GENERATE DATABASE</b>\n"
-        "Generate a text file from your available stock.\n\n"
+        "📊 <b>Generate Database</b>\n"
+        "Generate files from available stock.\n\n"
 
-        "🛠 <b>TOOLS</b>\n"
-        "Use the available file and utility tools.\n\n"
+        "🛠 <b>Tools</b>\n"
+        "File processing and utility tools.\n\n"
 
-        "👤 <b>MY ACCOUNT</b>\n"
-        "View your account, access and history.\n\n"
+        "👤 <b>My Account</b>\n"
+        "View your access and statistics.\n\n"
 
-        "👑 <b>ADMIN</b>\n"
-        "Manage stock, keys and users.\n\n"
-
-        f"Owner: <b>{OWNER_USERNAME}</b>"
+        f"👑 Owner: {OWNER_USERNAME}"
         + credit_footer()
     )
 
     bot.send_message(
         message.chat.id,
         text,
-        reply_markup=main_keyboard(uid),
+        reply_markup=main_keyboard(uid)
     )
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # ACCOUNT
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "👤 MY ACCOUNT"
+    func=lambda m:
+    m.text == "👤 MY ACCOUNT"
 )
-def my_account(message):
+def account(message):
 
     uid = message.from_user.id
-
-    user = ensure_user(
-        uid,
-        message.from_user.username,
-    )
-
-    status = (
-        "🟢 PREMIUM"
-        if has_premium(uid)
-        else "🔴 NO ACCESS"
-    )
+    user = ensure_user(uid)
 
     text = (
-        f"{header('MY ACCOUNT', '👤')}\n\n"
+        "╭━━━━━━━━━━━━━━━━━━╮\n"
+        "      👤 <b>MY ACCOUNT</b>\n"
+        "╰━━━━━━━━━━━━━━━━━━╯\n\n"
 
-        f"🆔 ID\n"
-        f"<code>{uid}</code>\n\n"
-
-        f"🎭 ROLE\n"
-        f"<b>{user.get('role', 'USER')}</b>\n\n"
-
-        f"🔐 STATUS\n"
-        f"{status}\n\n"
-
-        f"⏱ ACCESS\n"
-        f"<b>{premium_left(uid)}</b>\n\n"
-
-        f"📊 GENERATIONS\n"
-        f"<b>{user.get('generations', 0)}</b>\n\n"
-
-        f"👑 OWNER\n"
-        f"<b>{OWNER_USERNAME}</b>"
+        f"🆔 ID: <code>{uid}</code>\n"
+        f"👤 Role: <b>{user.get('role')}</b>\n"
+        f"🔐 Access: <b>{premium_left(uid)}</b>\n"
+        f"📊 Generations: <b>{user.get('generations', 0)}</b>\n"
+        f"🕐 Last active: <code>{user.get('last_active', 'N/A')}</code>"
         + credit_footer()
     )
 
     bot.send_message(
         message.chat.id,
         text,
-        reply_markup=account_keyboard(),
+        reply_markup=account_keyboard()
     )
 
 
 @bot.message_handler(
-    func=lambda m: m.text == "📈 STATISTICS"
+    func=lambda m:
+    m.text == "📈 STATISTICS"
 )
 def statistics(message):
 
@@ -832,25 +838,24 @@ def statistics(message):
     user = ensure_user(uid)
 
     text = (
-        f"{header('STATISTICS', '📈')}\n\n"
-        f"📊 Generations: "
-        f"<b>{user.get('generations', 0)}</b>\n"
-        f"⏱ Access: "
-        f"<b>{premium_left(uid)}</b>\n"
-        f"🔑 Key: "
-        f"<code>{user.get('access_key') or 'NONE'}</code>"
+        "📈 <b>STATISTICS</b>\n\n"
+        f"Generations: {user.get('generations', 0)}\n"
+        f"Access left: {premium_left(uid)}\n"
+        f"Last generation: "
+        f"{user.get('last_gen') or 'NONE'}"
         + credit_footer()
     )
 
     bot.send_message(
         message.chat.id,
         text,
-        reply_markup=account_keyboard(),
+        reply_markup=account_keyboard()
     )
 
 
 @bot.message_handler(
-    func=lambda m: m.text == "🔑 KEY INFO"
+    func=lambda m:
+    m.text == "🔑 KEY INFO"
 )
 def key_info(message):
 
@@ -858,86 +863,59 @@ def key_info(message):
     user = ensure_user(uid)
 
     text = (
-        f"{header('KEY INFORMATION', '🔑')}\n\n"
-        f"Current key:\n"
-        f"<code>{user.get('access_key') or 'NONE'}</code>\n\n"
-        f"Time remaining:\n"
-        f"<b>{premium_left(uid)}</b>"
+        "🔑 <b>KEY INFO</b>\n\n"
+        f"Current key: "
+        f"<code>{user.get('access_key') or 'NONE'}</code>\n"
+        f"Expires: <b>{premium_left(uid)}</b>"
         + credit_footer()
     )
 
     bot.send_message(
         message.chat.id,
         text,
-        reply_markup=account_keyboard(),
+        reply_markup=account_keyboard()
     )
 
 
 @bot.message_handler(
-    func=lambda m: m.text == "📜 HISTORY"
+    func=lambda m:
+    m.text == "📜 HISTORY"
 )
 def history(message):
 
     uid = message.from_user.id
     user = ensure_user(uid)
 
-    entries = user.get(
+    history_items = user.get(
         "history",
-        [],
+        []
     )[-10:]
 
-    if entries:
+    if history_items:
         content = "\n".join(
             f"• {item}"
-            for item in entries
+            for item in history_items
         )
     else:
-        content = "No activity yet."
-
-    text = (
-        f"{header('HISTORY', '📜')}\n\n"
-        f"{content}"
-        + credit_footer()
-    )
+        content = "No history yet."
 
     bot.send_message(
         message.chat.id,
-        text,
-        reply_markup=account_keyboard(),
-    )
-
-
-# ═══════════════════════════════════════════════════════════════
-# FEEDBACK
-# ═══════════════════════════════════════════════════════════════
-
-@bot.message_handler(
-    func=lambda m: m.text == "💬 FEEDBACK"
-)
-def feedback_start(message):
-
-    uid = message.from_user.id
-
-    user_state[uid] = {
-        "action": "feedback"
-    }
-
-    bot.send_message(
-        message.chat.id,
-        f"{header('FEEDBACK', '💬')}\n\n"
-        "Send your feedback below.\n"
-        "You can send text or a document."
+        "📜 <b>HISTORY</b>\n\n"
+        + content
         + credit_footer(),
-        reply_markup=cancel_keyboard(),
+        reply_markup=account_keyboard()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # REDEEM
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "🔑 REDEEM KEY"
+    func=lambda m:
+    m.text == "🔑 REDEEM KEY"
 )
 def redeem_start(message):
 
@@ -949,16 +927,18 @@ def redeem_start(message):
 
     bot.send_message(
         message.chat.id,
-        f"{header('REDEEM KEY', '🔑')}\n\n"
-        "Send your access key.\n\n"
+        "🔑 <b>REDEEM KEY</b>\n\n"
+        "Send your key.\n\n"
         "Example:\n"
-        "<code>NELZ-XXXX-XXXX-XXXX</code>"
-        + credit_footer(),
-        reply_markup=cancel_keyboard(),
+        "<code>ZYG-XXXX-XXXX-XXXX</code>"
+        + credit_footer()
     )
 
 
-def do_redeem(message, key):
+def redeem_key(
+    message,
+    key
+):
 
     uid = message.from_user.id
 
@@ -966,54 +946,53 @@ def do_redeem(message, key):
 
     keys = get_keys()
 
-    if (
-        key not in keys
-        or not keys[key].get("active")
-    ):
+    if key not in keys:
+
         bot.send_message(
             message.chat.id,
-            "❌ <b>INVALID KEY</b>\n\n"
-            "The key is invalid or inactive."
+            "❌ Invalid key."
             + credit_footer(),
-            reply_markup=main_keyboard(uid),
+            reply_markup=main_keyboard(uid)
         )
         return
 
     info = keys[key]
 
-    if info.get("used_by"):
+    if not info.get("active"):
+
         bot.send_message(
             message.chat.id,
-            "❌ <b>KEY ALREADY USED</b>"
+            "❌ This key is inactive or already used."
             + credit_footer(),
-            reply_markup=main_keyboard(uid),
+            reply_markup=main_keyboard(uid)
         )
         return
 
-    hours = int(
-        info.get(
-            "hours",
-            DEFAULT_KEY_HOURS,
-        )
+    ensure_user(
+        uid,
+        message.from_user.username
     )
 
     users = get_users()
     suid = str(uid)
 
-    ensure_user(
-        uid,
-        message.from_user.username,
+    hours = int(
+        info.get(
+            "hours",
+            DEFAULT_KEY_HOURS
+        )
     )
 
-    users = get_users()
-
-    current = users[suid].get(
-        "access_until",
-        0,
+    current = max(
+        users[suid].get(
+            "access_until",
+            0
+        ),
+        time.time()
     )
 
     users[suid]["access_until"] = (
-        max(current, time.time())
+        current
         + hours * 3600
     )
 
@@ -1022,43 +1001,42 @@ def do_redeem(message, key):
 
     save_users(users)
 
-    keys[key]["used_by"] = uid
-    keys[key]["used_at"] = (
-        datetime.now().isoformat()
-    )
     keys[key]["active"] = False
+    keys[key]["used_by"] = uid
+    keys[key]["used_at"] = datetime.now().isoformat()
 
     save_keys(keys)
 
     bot.send_message(
         message.chat.id,
-        f"{header('ACCESS GRANTED', '✅')}\n\n"
-        f"Premium access: <b>{hours}h</b>\n"
-        f"Remaining: <b>{premium_left(uid)}</b>\n\n"
-        "Enjoy NELZRYZZ GEN."
+        "✅ <b>KEY REDEEMED</b>\n\n"
+        f"Access granted: <b>{hours} hour(s)</b>\n"
+        f"Remaining: <b>{premium_left(uid)}</b>"
         + credit_footer(),
-        reply_markup=main_keyboard(uid),
+        reply_markup=main_keyboard(uid)
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-# DATABASE GENERATOR
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+# GENERATE DATABASE
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "📊 GENERATE DATABASE"
+    func=lambda m:
+    m.text == "📊 GENERATE DATABASE"
 )
-def gen_db_start(message):
+def generate_start(message):
 
     uid = message.from_user.id
 
     if not has_premium(uid):
+
         bot.send_message(
             message.chat.id,
-            "🔒 <b>PREMIUM REQUIRED</b>\n\n"
-            "Redeem a key first."
+            "🔒 Premium access required."
             + credit_footer(),
-            reply_markup=main_keyboard(uid),
+            reply_markup=main_keyboard(uid)
         )
         return
 
@@ -1066,7 +1044,7 @@ def gen_db_start(message):
 
     last = cooldowns.get(
         str(uid),
-        0,
+        0
     )
 
     remaining = int(
@@ -1077,20 +1055,15 @@ def gen_db_start(message):
 
     if remaining > 0:
 
-        minutes, seconds = divmod(
-            remaining,
-            60,
-        )
-
         bot.send_message(
             message.chat.id,
-            f"⏳ <b>GENERATION COOLDOWN</b>\n\n"
-            f"Try again in "
-            f"<b>{minutes}m {seconds}s</b>."
+            "⏳ <b>GENERATION COOLDOWN</b>\n\n"
+            f"Please wait "
+            f"{remaining // 60}m "
+            f"{remaining % 60}s."
             + credit_footer(),
-            reply_markup=main_keyboard(uid),
+            reply_markup=main_keyboard(uid)
         )
-
         return
 
     user_state[uid] = {
@@ -1099,43 +1072,38 @@ def gen_db_start(message):
 
     bot.send_message(
         message.chat.id,
-        f"{header('GENERATE DATABASE', '📊')}\n\n"
+        "📊 <b>GENERATE DATABASE</b>\n\n"
         f"Choose a category.\n"
-        f"Generation size: <b>{LINES_PER_GEN:,}</b> lines."
+        f"Limit: {LINES_PER_GEN:,} lines."
         + credit_footer(),
-        reply_markup=category_keyboard(),
+        reply_markup=category_keyboard()
     )
 
 
-def do_generate(message, category):
+def generate_database(
+    message,
+    category
+):
 
     uid = message.from_user.id
 
     if category not in CATEGORIES:
-        bot.send_message(
-            message.chat.id,
-            "❌ Invalid category."
-            + credit_footer(),
-            reply_markup=main_keyboard(uid),
-        )
         return
 
     lines = read_stock_lines(
         category,
-        LINES_PER_GEN,
+        LINES_PER_GEN
     )
 
     if not lines:
 
         bot.send_message(
             message.chat.id,
-            f"❌ <b>NO STOCK</b>\n\n"
-            f"{CATEGORIES[category]['name']} "
-            "is currently empty."
+            f"❌ No stock available for "
+            f"<b>{CATEGORIES[category]['name']}</b>."
             + credit_footer(),
-            reply_markup=main_keyboard(uid),
+            reply_markup=main_keyboard(uid)
         )
-
         return
 
     cooldowns = get_cooldowns()
@@ -1150,7 +1118,7 @@ def do_generate(message, category):
     users[suid]["generations"] = (
         users[suid].get(
             "generations",
-            0,
+            0
         ) + 1
     )
 
@@ -1160,9 +1128,10 @@ def do_generate(message, category):
 
     users[suid].setdefault(
         "history",
-        [],
+        []
     ).append(
-        f"GEN {CATEGORIES[category]['name']} "
+        f"GEN "
+        f"{CATEGORIES[category]['name']} "
         f"x{len(lines)}"
     )
 
@@ -1170,8 +1139,7 @@ def do_generate(message, category):
 
     filename = (
         f"{category}_"
-        f"{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-        ".txt"
+        f"{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
     )
 
     path = RESULTS_DIR / filename
@@ -1179,30 +1147,30 @@ def do_generate(message, category):
     with open(
         path,
         "w",
-        encoding="utf-8",
+        encoding="utf-8"
     ) as file:
+
         file.write(
             "\n".join(lines)
             + "\n"
         )
 
-    with open(path, "rb") as file:
+    with open(
+        path,
+        "rb"
+    ) as file:
 
         bot.send_document(
             message.chat.id,
             file,
             caption=(
-                "╭━━━━━━━━━━━━━━━━━━━━╮\n"
-                "      ✅ <b>GENERATION COMPLETE</b>\n"
-                "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
-                f"📦 Category: "
-                f"<b>{CATEGORIES[category]['name']}</b>\n"
-                f"📄 Lines: <b>{len(lines):,}</b>\n"
-                f"📊 Remaining: "
-                f"<b>{stock_count(category):,}</b>"
+                f"✅ <b>{len(lines):,} lines generated</b>\n"
+                f"Category: {CATEGORIES[category]['name']}\n"
+                f"Remaining stock: "
+                f"{stock_count(category)}"
                 + credit_footer()
             ),
-            reply_markup=main_keyboard(uid),
+            reply_markup=main_keyboard(uid)
         )
 
     try:
@@ -1211,12 +1179,14 @@ def do_generate(message, category):
         pass
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # TOOLS
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "🛠 TOOLS"
+    func=lambda m:
+    m.text == "🛠 TOOLS"
 )
 def tools_menu(message):
 
@@ -1226,403 +1196,283 @@ def tools_menu(message):
 
         bot.send_message(
             message.chat.id,
-            "🔒 Premium required."
+            "🔒 Premium access required."
             + credit_footer(),
-            reply_markup=main_keyboard(uid),
+            reply_markup=main_keyboard(uid)
         )
-
         return
 
     text = (
-        f"{header('TOOLS CENTER', '🛠')}\n\n"
+        "╭━━━━━━━━━━━━━━━━━━╮\n"
+        "       🛠 <b>TOOLS</b>\n"
+        "╰━━━━━━━━━━━━━━━━━━╯\n\n"
 
-        "🔗 <b>URL REMOVER</b>\n"
-        "Remove URLs from text files.\n\n"
+        "🔗 URL REMOVER\n"
+        "🧹 DUP CLEANER\n"
+        "🔐 PY ENCRYPTOR\n"
+        "📎 MERGE FILES\n"
+        "✂ SPLIT FILE\n"
+        "📥 DOWNLOAD TOOL\n"
+        "📡 MONITOR\n\n"
 
-        "🧹 <b>DUP CLEANER</b>\n"
-        "Remove duplicate lines.\n\n"
-
-        "🔐 <b>PY ENCODER</b>\n"
-        "Encode Python source.\n\n"
-
-        "📎 <b>MERGE FILES</b>\n"
-        "Combine multiple text files.\n\n"
-
-        "✂ <b>SPLIT FILE</b>\n"
-        "Split large text files.\n\n"
-
-        "📥 <b>DOWNLOAD TOOL</b>\n"
-        "Download permitted public files.\n\n"
-
-        "📡 <b>MONITOR</b>\n"
-        "View active utility jobs.\n\n"
-
-        "🌐 <b>GLOBAL CHAT</b>\n"
-        "Send announcements."
+        f"👑 {OWNER_USERNAME}"
         + credit_footer()
     )
 
     bot.send_message(
         message.chat.id,
         text,
-        reply_markup=tools_keyboard(),
+        reply_markup=tools_keyboard()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # URL REMOVER
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "🔗 URL REMOVER"
+    func=lambda m:
+    m.text == "🔗 URL REMOVER"
 )
-def url_remover_start(message):
+def url_remove_start(message):
 
-    uid = message.from_user.id
-
-    user_state[uid] = {
+    user_state[
+        message.from_user.id
+    ] = {
         "action": "url_remove"
     }
 
     bot.send_message(
         message.chat.id,
-        f"{header('URL REMOVER', '🔗')}\n\n"
-        "Upload a .txt file.\n"
-        "URLs will be removed from every line."
-        + credit_footer(),
-        reply_markup=cancel_keyboard(),
+        "🔗 <b>URL REMOVER</b>\n\n"
+        "Upload a TXT file and URLs will be removed."
+        + credit_footer()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # DUP CLEANER
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "🧹 DUP CLEANER"
+    func=lambda m:
+    m.text == "🧹 DUP CLEANER"
 )
-def dup_cleaner_start(message):
+def duplicate_start(message):
 
-    uid = message.from_user.id
-
-    user_state[uid] = {
+    user_state[
+        message.from_user.id
+    ] = {
         "action": "dup_clean"
     }
 
     bot.send_message(
         message.chat.id,
-        f"{header('DUP CLEANER', '🧹')}\n\n"
-        "Upload a .txt file.\n"
-        "Duplicate lines will be removed."
-        + credit_footer(),
-        reply_markup=cancel_keyboard(),
+        "🧹 <b>DUP CLEANER</b>\n\n"
+        "Upload a TXT file."
+        + credit_footer()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-# PYTHON ENCODER
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+# PY ENCRYPTOR
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "🔐 PY ENCODER"
+    func=lambda m:
+    m.text == "🔐 PY ENCRYPTOR"
 )
-def py_encrypt_start(message):
+def encrypt_start(message):
 
-    uid = message.from_user.id
-
-    kb = types.ReplyKeyboardMarkup(
-        row_width=2,
-        resize_keyboard=True,
-    )
-
-    kb.add(
-        types.KeyboardButton("1. Base64"),
-        types.KeyboardButton("2. ROT13"),
-    )
-
-    kb.add(
-        types.KeyboardButton("3. Hex"),
-        types.KeyboardButton("4. Zlib+B64"),
-    )
-
-    kb.add(
-        types.KeyboardButton("5. URL Encode"),
-        types.KeyboardButton("❌ CANCEL"),
-    )
-
-    user_state[uid] = {
-        "action": "py_encrypt_method"
+    user_state[
+        message.from_user.id
+    ] = {
+        "action": "encrypt"
     }
 
     bot.send_message(
         message.chat.id,
-        f"{header('PYTHON ENCODER', '🔐')}\n\n"
-        "Choose an encoding method.\n\n"
-        "1. Base64\n"
-        "2. ROT13\n"
-        "3. Hex\n"
-        "4. Zlib+B64\n"
-        "5. URL Encode"
-        + credit_footer(),
-        reply_markup=kb,
+        "🔐 <b>PY ENCRYPTOR</b>\n\n"
+        "Upload a Python file.\n"
+        "The file will be encoded using Base64."
+        + credit_footer()
     )
 
 
-def encrypt_py(
-    source: str,
-    method: str,
-):
+def encrypt_python(source):
 
-    import codecs
-    import zlib
-    from urllib.parse import quote
+    encoded = base64.b64encode(
+        source.encode()
+    ).decode()
 
-    method = method.lower()
-
-    if (
-        "base64" in method
-        or method.startswith("1")
-    ):
-
-        encoded = base64.b64encode(
-            source.encode()
-        ).decode()
-
-        return (
-            "# NELZRYZZ GEN\n"
-            "# Created by @nelzryzz\n\n"
-            "import base64\n"
-            f"exec(base64.b64decode('{encoded}').decode())\n"
-        )
-
-    if (
-        "rot13" in method
-        or method.startswith("2")
-    ):
-
-        encoded = codecs.encode(
-            source,
-            "rot_13",
-        )
-
-        return (
-            "# NELZRYZZ GEN\n"
-            "# Created by @nelzryzz\n\n"
-            "import codecs\n"
-            f"exec(codecs.decode({encoded!r}, 'rot_13'))\n"
-        )
-
-    if (
-        "hex" in method
-        or method.startswith("3")
-    ):
-
-        encoded = source.encode().hex()
-
-        return (
-            "# NELZRYZZ GEN\n"
-            "# Created by @nelzryzz\n\n"
-            "exec(bytes.fromhex("
-            f"'{encoded}'"
-            ").decode())\n"
-        )
-
-    if (
-        "zlib" in method
-        or method.startswith("4")
-    ):
-
-        encoded = base64.b64encode(
-            zlib.compress(
-                source.encode()
-            )
-        ).decode()
-
-        return (
-            "# NELZRYZZ GEN\n"
-            "# Created by @nelzryzz\n\n"
-            "import base64\n"
-            "import zlib\n"
-            "exec(zlib.decompress("
-            f"base64.b64decode('{encoded}')"
-            ").decode())\n"
-        )
-
-    if (
-        "url" in method
-        or method.startswith("5")
-    ):
-
-        encoded = quote(source)
-
-        return (
-            "# NELZRYZZ GEN\n"
-            "# Created by @nelzryzz\n\n"
-            "from urllib.parse import unquote\n"
-            f"exec(unquote({encoded!r}))\n"
-        )
-
-    return encrypt_py(
-        source,
-        "base64",
+    return (
+        "# ZyphraGen Python Encoder\n"
+        "# Created by @nelzryzz\n\n"
+        "import base64\n\n"
+        f"exec(base64.b64decode("
+        f"'{encoded}'"
+        f").decode())\n"
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-# MERGE
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+# MERGE / SPLIT
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "📎 MERGE FILES"
+    func=lambda m:
+    m.text == "📎 MERGE FILES"
 )
 def merge_start(message):
 
-    uid = message.from_user.id
-
-    user_state[uid] = {
+    user_state[
+        message.from_user.id
+    ] = {
         "action": "merge",
-        "files": [],
+        "files": []
     }
 
     bot.send_message(
         message.chat.id,
-        f"{header('MERGE FILES', '📎')}\n\n"
-        "Send multiple .txt files.\n"
-        "When finished, send <code>/done</code>."
-        + credit_footer(),
-        reply_markup=cancel_keyboard(),
+        "📎 <b>MERGE FILES</b>\n\n"
+        "Upload multiple TXT files.\n"
+        "Send /done when finished."
+        + credit_footer()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-# SPLIT
-# ═══════════════════════════════════════════════════════════════
-
 @bot.message_handler(
-    func=lambda m: m.text == "✂ SPLIT FILE"
+    func=lambda m:
+    m.text == "✂ SPLIT FILE"
 )
 def split_start(message):
 
-    uid = message.from_user.id
-
-    user_state[uid] = {
+    user_state[
+        message.from_user.id
+    ] = {
         "action": "split"
     }
 
     bot.send_message(
         message.chat.id,
-        f"{header('SPLIT FILE', '✂️')}\n\n"
-        "Upload a .txt file.\n\n"
-        "Then choose:\n"
-        "<code>5</code> → 5 parts\n"
-        "<code>L100</code> → 100 lines per part"
-        + credit_footer(),
-        reply_markup=cancel_keyboard(),
+        "✂ <b>SPLIT FILE</b>\n\n"
+        "Upload a TXT file."
+        + credit_footer()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # DOWNLOAD
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "📥 DOWNLOAD TOOL"
+    func=lambda m:
+    m.text == "📥 DOWNLOAD TOOL"
 )
-def download_tool(message):
+def download_start(message):
 
-    uid = message.from_user.id
-
-    user_state[uid] = {
+    user_state[
+        message.from_user.id
+    ] = {
         "action": "download"
     }
 
     bot.send_message(
         message.chat.id,
-        f"{header('DOWNLOAD TOOL', '📥')}\n\n"
-        "Enter a public file URL.\n\n"
-        f"Maximum size: "
-        f"<b>{MAX_DOWNLOAD_MB} MB</b>"
-        + credit_footer(),
-        reply_markup=cancel_keyboard(),
+        "📥 <b>DOWNLOAD TOOL</b>\n\n"
+        "Send an HTTP/HTTPS file URL.\n"
+        f"Maximum: {MAX_DOWNLOAD_MB} MB."
+        + credit_footer()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # MONITOR
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "📡 MONITOR"
+    func=lambda m:
+    m.text == "📡 MONITOR"
 )
-def monitor_jobs(message):
+def monitor(message):
 
     if not active_jobs:
 
         bot.send_message(
             message.chat.id,
-            f"{header('MONITOR', '📡')}\n\n"
-            "No active jobs."
+            "📡 No active jobs."
             + credit_footer(),
-            reply_markup=tools_keyboard(),
+            reply_markup=tools_keyboard()
         )
 
         return
 
-    lines = []
+    rows = []
 
     for job_id, job in active_jobs.items():
 
-        lines.append(
+        rows.append(
             f"• <code>{job_id}</code> "
-            f"· {job.get('type')} "
             f"· {job.get('status')}"
         )
 
-    text = (
-        f"{header('ACTIVE JOBS', '📡')}\n\n"
-        + "\n".join(lines)
+    bot.send_message(
+        message.chat.id,
+        "📡 <b>ACTIVE JOBS</b>\n\n"
+        + "\n".join(rows)
+        + credit_footer(),
+        reply_markup=tools_keyboard()
+    )
+
+
+# ============================================================
+# DISABLED DANGEROUS TOOLS
+# ============================================================
+
+
+@bot.message_handler(
+    func=lambda m:
+    m.text == "💣 SMS BOMBER"
+)
+def bomber_disabled(message):
+
+    bot.send_message(
+        message.chat.id,
+        "💣 <b>SMS BOMBER</b>\n\n"
+        "This feature is disabled in the public build."
         + credit_footer()
     )
 
-    bot.send_message(
-        message.chat.id,
-        text,
-        reply_markup=tools_keyboard(),
-    )
-
-
-# ═══════════════════════════════════════════════════════════════
-# GLOBAL CHAT
-# ═══════════════════════════════════════════════════════════════
 
 @bot.message_handler(
-    func=lambda m: m.text == "🌐 GLOBAL CHAT"
+    func=lambda m:
+    m.text == "🛡 CHECKER"
 )
-def global_chat(message):
-
-    uid = message.from_user.id
-
-    user_state[uid] = {
-        "action": "global_chat"
-    }
+def checker_disabled(message):
 
     bot.send_message(
         message.chat.id,
-        f"{header('GLOBAL CHAT', '🌐')}\n\n"
-        f"Maximum message length: "
-        f"<b>{MAX_BROADCAST}</b> characters.\n\n"
-        "Send your announcement."
-        + credit_footer(),
-        reply_markup=cancel_keyboard(),
+        "🛡 <b>CHECKER</b>\n\n"
+        "Credential/login checking is disabled "
+        "in this build."
+        + credit_footer()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-# ADMIN PANEL
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+# ADMIN
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "👑 ADMIN PANEL"
+    func=lambda m:
+    m.text == "👑 ADMIN PANEL"
 )
 def admin_panel(message):
 
@@ -1631,33 +1481,58 @@ def admin_panel(message):
     if not is_admin(uid):
         return
 
+    bot.send_message(
+        message.chat.id,
+        "╭━━━━━━━━━━━━━━━━━━╮\n"
+        "      👑 <b>ADMIN PANEL</b>\n"
+        "╰━━━━━━━━━━━━━━━━━━╯\n\n"
+        "Manage stock, keys and users."
+        + credit_footer(),
+        reply_markup=admin_keyboard()
+    )
+
+
+@bot.message_handler(
+    func=lambda m:
+    m.text == "📊 STOCK STATUS"
+)
+def stock_status(message):
+
+    uid = message.from_user.id
+
+    if not is_admin(uid):
+        return
+
+    rows = []
+    total = 0
+
+    for key, category in CATEGORIES.items():
+
+        count = stock_count(key)
+        total += count
+
+        rows.append(
+            f"• {category['name']}: "
+            f"<b>{count:,}</b>"
+        )
+
     text = (
-        f"{header('ADMIN PANEL', '👑')}\n\n"
-
-        "📦 Add stock\n"
-        "📊 Stock statistics\n"
-        "🔑 Create keys\n"
-        "🚫 Revoke keys\n"
-        "📢 Broadcast\n"
-        "👥 User statistics\n\n"
-
-        f"Owner: <b>{OWNER_USERNAME}</b>"
+        "📊 <b>STOCK STATUS</b>\n\n"
+        + "\n".join(rows)
+        + f"\n\nTotal: <b>{total:,}</b>"
         + credit_footer()
     )
 
     bot.send_message(
         message.chat.id,
         text,
-        reply_markup=admin_keyboard(),
+        reply_markup=admin_keyboard()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-# ADD STOCK
-# ═══════════════════════════════════════════════════════════════
-
 @bot.message_handler(
-    func=lambda m: m.text == "📦 ADD STOCK"
+    func=lambda m:
+    m.text == "📦 ADD STOCK"
 )
 def add_stock_start(message):
 
@@ -1672,61 +1547,16 @@ def add_stock_start(message):
 
     bot.send_message(
         message.chat.id,
-        f"{header('ADD STOCK', '📦')}\n\n"
-        "Choose the stock category."
+        "📦 <b>ADD STOCK</b>\n\n"
+        "Select a category."
         + credit_footer(),
-        reply_markup=category_keyboard(),
+        reply_markup=category_keyboard()
     )
 
-
-# ═══════════════════════════════════════════════════════════════
-# STOCK STATUS
-# ═══════════════════════════════════════════════════════════════
 
 @bot.message_handler(
-    func=lambda m: m.text == "📊 STOCK STATUS"
-)
-def stock_status(message):
-
-    uid = message.from_user.id
-
-    if not is_admin(uid):
-        return
-
-    total = 0
-    rows = []
-
-    for key, category in CATEGORIES.items():
-
-        count = stock_count(key)
-        total += count
-
-        rows.append(
-            f"• {category['name']}: "
-            f"<b>{count:,}</b>"
-        )
-
-    text = (
-        f"{header('STOCK STATUS', '📊')}\n\n"
-        + "\n".join(rows)
-        + "\n\n"
-        f"Total: <b>{total:,}</b>"
-        + credit_footer()
-    )
-
-    bot.send_message(
-        message.chat.id,
-        text,
-        reply_markup=admin_keyboard(),
-    )
-
-
-# ═══════════════════════════════════════════════════════════════
-# CREATE KEY
-# ═══════════════════════════════════════════════════════════════
-
-@bot.message_handler(
-    func=lambda m: m.text == "🔑 CREATE KEY"
+    func=lambda m:
+    m.text == "🔑 CREATE KEY"
 )
 def create_key_start(message):
 
@@ -1736,28 +1566,20 @@ def create_key_start(message):
         return
 
     user_state[uid] = {
-        "action": "create_key_hours"
+        "action": "create_key"
     }
 
     bot.send_message(
         message.chat.id,
-        f"{header('CREATE KEY', '🔑')}\n\n"
-        "Send the number of hours.\n\n"
-        "Examples:\n"
-        "<code>1</code>\n"
-        "<code>24</code>\n"
-        "<code>168</code>"
-        + credit_footer(),
-        reply_markup=cancel_keyboard(),
+        "🔑 Send the number of hours.\n\n"
+        "Example: <code>24</code>"
+        + credit_footer()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-# REVOKE KEY
-# ═══════════════════════════════════════════════════════════════
-
 @bot.message_handler(
-    func=lambda m: m.text == "🚫 REVOKE KEY"
+    func=lambda m:
+    m.text == "🚫 REVOKE KEY"
 )
 def revoke_key_start(message):
 
@@ -1772,19 +1594,59 @@ def revoke_key_start(message):
 
     bot.send_message(
         message.chat.id,
-        f"{header('REVOKE KEY', '🚫')}\n\n"
-        "Send the full key."
-        + credit_footer(),
-        reply_markup=cancel_keyboard(),
+        "🚫 Send the key to revoke."
+        + credit_footer()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-# BROADCAST
-# ═══════════════════════════════════════════════════════════════
+@bot.message_handler(
+    func=lambda m:
+    m.text == "👥 USER STATS"
+)
+def user_stats(message):
+
+    uid = message.from_user.id
+
+    if not is_admin(uid):
+        return
+
+    users = get_users()
+
+    active = sum(
+        1
+        for user in users.values()
+        if user.get(
+            "access_until",
+            0
+        ) > time.time()
+    )
+
+    generations = sum(
+        user.get(
+            "generations",
+            0
+        )
+        for user in users.values()
+    )
+
+    text = (
+        "👥 <b>USER STATISTICS</b>\n\n"
+        f"Total users: <b>{len(users)}</b>\n"
+        f"Active premium: <b>{active}</b>\n"
+        f"Generations: <b>{generations}</b>"
+        + credit_footer()
+    )
+
+    bot.send_message(
+        message.chat.id,
+        text,
+        reply_markup=admin_keyboard()
+    )
+
 
 @bot.message_handler(
-    func=lambda m: m.text == "📢 BROADCAST"
+    func=lambda m:
+    m.text == "📢 BROADCAST"
 )
 def broadcast_start(message):
 
@@ -1799,66 +1661,21 @@ def broadcast_start(message):
 
     bot.send_message(
         message.chat.id,
-        f"{header('BROADCAST', '📢')}\n\n"
-        "Send the message to broadcast."
-        + credit_footer(),
-        reply_markup=cancel_keyboard(),
-    )
-
-
-# ═══════════════════════════════════════════════════════════════
-# USER STATS
-# ═══════════════════════════════════════════════════════════════
-
-@bot.message_handler(
-    func=lambda m: m.text == "👥 USER STATS"
-)
-def user_stats(message):
-
-    uid = message.from_user.id
-
-    if not is_admin(uid):
-        return
-
-    users = get_users()
-
-    total = len(users)
-
-    active = sum(
-        1
-        for user in users.values()
-        if user.get("access_until", 0)
-        > time.time()
-    )
-
-    generations = sum(
-        user.get("generations", 0)
-        for user in users.values()
-    )
-
-    text = (
-        f"{header('USER STATISTICS', '👥')}\n\n"
-        f"👤 Total users: <b>{total}</b>\n"
-        f"🟢 Premium users: <b>{active}</b>\n"
-        f"📊 Generations: <b>{generations}</b>"
+        "📢 Send the broadcast message."
         + credit_footer()
     )
 
-    bot.send_message(
-        message.chat.id,
-        text,
-        reply_markup=admin_keyboard(),
-    )
 
-
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # CANCEL
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
-    func=lambda m: m.text in (
+    func=lambda m:
+    m.text in (
         "❌ CANCEL",
-        "⬅ CANCEL",
+        "⬅ CANCEL"
     )
 )
 def cancel(message):
@@ -1867,34 +1684,37 @@ def cancel(message):
 
     user_state.pop(
         uid,
-        None,
+        None
     )
 
     bot.send_message(
         message.chat.id,
-        "❌ <b>CANCELLED</b>"
+        "❌ Cancelled."
         + credit_footer(),
-        reply_markup=main_keyboard(uid),
+        reply_markup=main_keyboard(uid)
     )
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # DOCUMENT HANDLER
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
     content_types=["document"]
 )
-def handle_document(message):
+def document_handler(message):
 
     uid = message.from_user.id
 
     state = user_state.get(
         uid,
-        {},
+        {}
     )
 
-    action = state.get("action")
+    action = state.get(
+        "action"
+    )
 
     if not action:
         return
@@ -1911,7 +1731,7 @@ def handle_document(message):
 
         raw = downloaded.decode(
             "utf-8",
-            errors="ignore",
+            errors="ignore"
         )
 
         lines = [
@@ -1920,69 +1740,74 @@ def handle_document(message):
             if line.strip()
         ]
 
-    except Exception as error:
+    except Exception as exc:
 
         bot.send_message(
             message.chat.id,
-            f"❌ Failed to read file:\n"
-            f"<code>{error}</code>"
-            + credit_footer(),
+            f"❌ File error: {exc}"
+            + credit_footer()
         )
 
         return
 
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
     # ADMIN STOCK
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
 
     if action == "admin_stock_file":
 
-        category = state.get("category")
+        category = state.get(
+            "category"
+        )
 
         if not category:
             return
 
         added, skipped = add_stock_lines(
             category,
-            lines,
+            lines
         )
 
-        user_state.pop(uid, None)
+        user_state.pop(
+            uid,
+            None
+        )
 
         bot.send_message(
             message.chat.id,
-            f"{header('STOCK UPDATED', '📦')}\n\n"
-            f"Category: "
-            f"<b>{CATEGORIES[category]['name']}</b>\n"
-            f"Added: <b>{added:,}</b>\n"
-            f"Duplicates: <b>{skipped:,}</b>\n"
-            f"Total: <b>{stock_count(category):,}</b>"
+            "✅ <b>STOCK UPDATED</b>\n\n"
+            f"Category: {CATEGORIES[category]['name']}\n"
+            f"Added: {added:,}\n"
+            f"Duplicates: {skipped:,}\n"
+            f"Total: {stock_count(category):,}"
             + credit_footer(),
-            reply_markup=admin_keyboard(),
+            reply_markup=admin_keyboard()
         )
 
         return
 
-    # ─────────────────────────────────────────
-    # URL REMOVER
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
+    # URL REMOVE
+    # --------------------------------------------------------
 
     if action == "url_remove":
 
         url_pattern = re.compile(
             r"https?://\S+|www\.\S+",
-            re.IGNORECASE,
+            re.IGNORECASE
         )
 
         cleaned = [
-            url_pattern.sub("", line).strip()
+            url_pattern.sub(
+                "",
+                line
+            ).strip()
             for line in lines
         ]
 
         filename = (
-            "cleaned_"
-            f"{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-            ".txt"
+            f"cleaned_"
+            f"{int(time.time())}.txt"
         )
 
         path = RESULTS_DIR / filename
@@ -1990,38 +1815,44 @@ def handle_document(message):
         with open(
             path,
             "w",
-            encoding="utf-8",
+            encoding="utf-8"
         ) as file:
+
             file.write(
                 "\n".join(cleaned)
                 + "\n"
             )
 
-        with open(path, "rb") as file:
+        with open(
+            path,
+            "rb"
+        ) as file:
 
             bot.send_document(
                 message.chat.id,
                 file,
                 caption=(
-                    "✅ <b>URL CLEANING COMPLETE</b>\n\n"
-                    f"Lines: <b>{len(cleaned):,}</b>"
+                    "✅ <b>URLs removed</b>\n"
+                    f"Lines: {len(cleaned)}"
                     + credit_footer()
                 ),
-                reply_markup=tools_keyboard(),
+                reply_markup=tools_keyboard()
             )
 
-        user_state.pop(uid, None)
+        path.unlink(
+            missing_ok=True
+        )
 
-        try:
-            path.unlink()
-        except Exception:
-            pass
+        user_state.pop(
+            uid,
+            None
+        )
 
         return
 
-    # ─────────────────────────────────────────
-    # DUP CLEANER
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
+    # DUP CLEAN
+    # --------------------------------------------------------
 
     if action == "dup_clean":
 
@@ -2031,13 +1862,13 @@ def handle_document(message):
         for line in lines:
 
             if line not in seen:
+
                 seen.add(line)
                 unique.append(line)
 
         filename = (
-            "unique_"
-            f"{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-            ".txt"
+            f"unique_"
+            f"{int(time.time())}.txt"
         )
 
         path = RESULTS_DIR / filename
@@ -2045,58 +1876,55 @@ def handle_document(message):
         with open(
             path,
             "w",
-            encoding="utf-8",
+            encoding="utf-8"
         ) as file:
+
             file.write(
                 "\n".join(unique)
                 + "\n"
             )
 
-        with open(path, "rb") as file:
+        with open(
+            path,
+            "rb"
+        ) as file:
 
             bot.send_document(
                 message.chat.id,
                 file,
                 caption=(
-                    "✅ <b>DUPLICATE CLEANING COMPLETE</b>\n\n"
-                    f"Original: <b>{len(lines):,}</b>\n"
-                    f"Unique: <b>{len(unique):,}</b>\n"
-                    f"Removed: "
-                    f"<b>{len(lines) - len(unique):,}</b>"
+                    "✅ <b>DUP CLEANER</b>\n"
+                    f"Original: {len(lines):,}\n"
+                    f"Unique: {len(unique):,}"
                     + credit_footer()
                 ),
-                reply_markup=tools_keyboard(),
+                reply_markup=tools_keyboard()
             )
 
-        user_state.pop(uid, None)
+        path.unlink(
+            missing_ok=True
+        )
 
-        try:
-            path.unlink()
-        except Exception:
-            pass
+        user_state.pop(
+            uid,
+            None
+        )
 
         return
 
-    # ─────────────────────────────────────────
-    # PYTHON ENCODER
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
+    # PY ENCRYPT
+    # --------------------------------------------------------
 
-    if action == "py_encrypt_upload":
+    if action == "encrypt":
 
-        method = state.get(
-            "method",
-            "Base64",
-        )
-
-        encrypted = encrypt_py(
-            raw,
-            method,
+        encrypted = encrypt_python(
+            raw
         )
 
         filename = (
-            "encoded_"
-            f"{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-            ".py"
+            f"encrypted_"
+            f"{int(time.time())}.py"
         )
 
         path = RESULTS_DIR / filename
@@ -2104,195 +1932,187 @@ def handle_document(message):
         with open(
             path,
             "w",
-            encoding="utf-8",
+            encoding="utf-8"
         ) as file:
+
             file.write(encrypted)
 
-        with open(path, "rb") as file:
+        with open(
+            path,
+            "rb"
+        ) as file:
 
             bot.send_document(
                 message.chat.id,
                 file,
                 caption=(
-                    "✅ <b>PYTHON ENCODING COMPLETE</b>\n\n"
-                    f"Method: <b>{method}</b>"
+                    "✅ Python file encoded."
                     + credit_footer()
                 ),
-                reply_markup=tools_keyboard(),
+                reply_markup=tools_keyboard()
             )
 
-        user_state.pop(uid, None)
+        path.unlink(
+            missing_ok=True
+        )
 
-        try:
-            path.unlink()
-        except Exception:
-            pass
-
-        return
-
-    # ─────────────────────────────────────────
-    # SPLIT
-    # ─────────────────────────────────────────
-
-    if action == "split":
-
-        user_state[uid] = {
-            "action": "split_num",
-            "lines": lines,
-        }
-
-        bot.send_message(
-            message.chat.id,
-            f"📄 Received "
-            f"<b>{len(lines):,}</b> lines.\n\n"
-            "Send number of parts or use "
-            "<code>L100</code> format."
-            + credit_footer(),
+        user_state.pop(
+            uid,
+            None
         )
 
         return
 
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
     # MERGE
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
 
     if action == "merge":
 
         state.setdefault(
             "files",
-            [],
-        ).append(lines)
+            []
+        )
+
+        state["files"].append(
+            lines
+        )
 
         bot.send_message(
             message.chat.id,
-            f"📎 File added.\n\n"
-            f"Files: "
-            f"<b>{len(state['files'])}</b>\n"
-            f"Lines: "
-            f"<b>{len(lines):,}</b>\n\n"
-            "Send another file or "
-            "<code>/done</code>."
-            + credit_footer(),
+            f"📎 File added.\n"
+            f"Files: {len(state['files'])}\n\n"
+            "Send another file or <code>/done</code>."
+            + credit_footer()
+        )
+
+        return
+
+    # --------------------------------------------------------
+    # SPLIT
+    # --------------------------------------------------------
+
+    if action == "split":
+
+        user_state[uid] = {
+            "action": "split_lines",
+            "lines": lines
+        }
+
+        bot.send_message(
+            message.chat.id,
+            f"📦 Received {len(lines):,} lines.\n\n"
+            "Send lines per file.\n"
+            "Example: <code>100</code>"
+            + credit_footer()
         )
 
         return
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # TEXT ROUTER
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
     func=lambda m: True,
-    content_types=["text"],
+    content_types=["text"]
 )
 def text_router(message):
 
     uid = message.from_user.id
-
     text = (
         message.text or ""
     ).strip()
 
     state = user_state.get(
         uid,
-        {},
+        {}
     )
 
-    action = state.get("action")
+    action = state.get(
+        "action"
+    )
 
-    # ─────────────────────────────────────────
-    # FLOOD CONTROL
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
+    # REDEEM
+    # --------------------------------------------------------
 
-    if (
-        not flood_ok(uid)
-        and action is None
-    ):
+    if action == "redeem":
 
-        bot.reply_to(
+        redeem_key(
             message,
-            "⏳ Please wait a moment."
-            + credit_footer(),
+            text
+        )
+
+        user_state.pop(
+            uid,
+            None
         )
 
         return
 
-    # ─────────────────────────────────────────
-    # CATEGORY
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
+    # GENERATE CATEGORY
+    # --------------------------------------------------------
 
-    if action in (
-        "gen_cat",
-        "admin_stock_cat",
-    ):
+    if action == "gen_cat":
 
-        name_map = {
+        mapping = {
             category["name"]: key
             for key, category
             in CATEGORIES.items()
         }
 
-        if text not in name_map:
-            return
+        if text in mapping:
 
-        category = name_map[text]
-
-        if action == "gen_cat":
-
-            do_generate(
+            generate_database(
                 message,
-                category,
+                mapping[text]
             )
 
             user_state.pop(
                 uid,
-                None,
+                None
             )
 
-            return
+        return
 
-        if action == "admin_stock_cat":
+    # --------------------------------------------------------
+    # ADMIN STOCK CATEGORY
+    # --------------------------------------------------------
+
+    if action == "admin_stock_cat":
+
+        mapping = {
+            category["name"]: key
+            for key, category
+            in CATEGORIES.items()
+        }
+
+        if text in mapping:
 
             user_state[uid] = {
                 "action": "admin_stock_file",
-                "category": category,
+                "category": mapping[text]
             }
 
             bot.send_message(
                 message.chat.id,
                 f"📦 Category selected:\n"
                 f"<b>{text}</b>\n\n"
-                "Now upload the .txt file."
-                + credit_footer(),
-                reply_markup=cancel_keyboard(),
+                "Now upload the TXT file."
+                + credit_footer()
             )
-
-            return
-
-    # ─────────────────────────────────────────
-    # REDEEM
-    # ─────────────────────────────────────────
-
-    if action == "redeem":
-
-        do_redeem(
-            message,
-            text,
-        )
-
-        user_state.pop(
-            uid,
-            None,
-        )
 
         return
 
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
     # CREATE KEY
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
 
-    if action == "create_key_hours":
+    if action == "create_key":
 
         try:
 
@@ -2307,11 +2127,12 @@ def text_router(message):
 
             bot.send_message(
                 message.chat.id,
-                f"{header('KEY CREATED', '🔑')}\n\n"
-                f"Duration: <b>{hours}h</b>\n\n"
+                "✅ <b>KEY CREATED</b>\n\n"
+                f"Duration: {hours}h\n"
+                f"Key:\n"
                 f"<code>{key}</code>"
                 + credit_footer(),
-                reply_markup=admin_keyboard(),
+                reply_markup=admin_keyboard()
             )
 
         except ValueError:
@@ -2319,24 +2140,23 @@ def text_router(message):
             bot.send_message(
                 message.chat.id,
                 "❌ Send a valid positive number."
-                + credit_footer(),
+                + credit_footer()
             )
 
         user_state.pop(
             uid,
-            None,
+            None
         )
 
         return
 
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
     # REVOKE KEY
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
 
     if action == "revoke_key":
 
         keys = get_keys()
-
         key = text.upper()
 
         if key in keys:
@@ -2346,8 +2166,7 @@ def text_router(message):
             save_keys(keys)
 
             response = (
-                "🚫 Key revoked:\n"
-                f"<code>{key}</code>"
+                f"🚫 Key <code>{key}</code> revoked."
             )
 
         else:
@@ -2357,19 +2176,19 @@ def text_router(message):
         bot.send_message(
             message.chat.id,
             response + credit_footer(),
-            reply_markup=admin_keyboard(),
+            reply_markup=admin_keyboard()
         )
 
         user_state.pop(
             uid,
-            None,
+            None
         )
 
         return
 
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
     # BROADCAST
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
 
     if action == "broadcast":
 
@@ -2377,15 +2196,13 @@ def text_router(message):
 
             bot.send_message(
                 message.chat.id,
-                f"❌ Maximum "
-                f"{MAX_BROADCAST} characters."
-                + credit_footer(),
+                "❌ Message is too long."
+                + credit_footer()
             )
 
             return
 
         users = get_users()
-
         sent = 0
 
         for user_id in users:
@@ -2394,9 +2211,9 @@ def text_router(message):
 
                 bot.send_message(
                     int(user_id),
-                    f"📢 <b>ANNOUNCEMENT</b>\n\n"
-                    f"{text}"
-                    + credit_footer(),
+                    "📢 <b>ANNOUNCEMENT</b>\n\n"
+                    + text
+                    + credit_footer()
                 )
 
                 sent += 1
@@ -2406,74 +2223,34 @@ def text_router(message):
 
         bot.send_message(
             message.chat.id,
-            f"✅ Broadcast completed.\n"
-            f"Sent: <b>{sent}</b>"
+            f"✅ Broadcast sent to {sent} users."
             + credit_footer(),
-            reply_markup=admin_keyboard(),
+            reply_markup=admin_keyboard()
         )
 
         user_state.pop(
             uid,
-            None,
+            None
         )
 
         return
 
-    # ─────────────────────────────────────────
-    # FEEDBACK
-    # ─────────────────────────────────────────
-
-    if action == "feedback":
-
-        for admin_id in ADMIN_IDS:
-
-            try:
-
-                bot.send_message(
-                    admin_id,
-                    "💬 <b>NEW FEEDBACK</b>\n\n"
-                    f"User ID: <code>{uid}</code>\n"
-                    f"Username: "
-                    f"@{message.from_user.username or 'none'}\n\n"
-                    f"{text}"
-                )
-
-            except Exception:
-                pass
-
-        bot.send_message(
-            message.chat.id,
-            "✅ <b>FEEDBACK SENT</b>\n\n"
-            "Thank you for your feedback."
-            + credit_footer(),
-            reply_markup=account_keyboard(),
-        )
-
-        user_state.pop(
-            uid,
-            None,
-        )
-
-        return
-
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
     # DOWNLOAD
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
 
     if action == "download":
 
-        url = text
-
         if not re.match(
             r"^https?://",
-            url,
-            re.IGNORECASE,
+            text,
+            re.IGNORECASE
         ):
 
             bot.send_message(
                 message.chat.id,
-                "❌ Invalid HTTP/HTTPS URL."
-                + credit_footer(),
+                "❌ Invalid URL."
+                + credit_footer()
             )
 
             return
@@ -2481,10 +2258,9 @@ def text_router(message):
         try:
 
             response = requests.get(
-                url,
+                text,
                 timeout=30,
-                stream=True,
-                allow_redirects=True,
+                stream=True
             )
 
             response.raise_for_status()
@@ -2492,42 +2268,43 @@ def text_router(message):
             content_length = int(
                 response.headers.get(
                     "content-length",
-                    0,
+                    0
                 )
             )
 
-            if (
-                content_length
-                > MAX_DOWNLOAD_MB * 1024 * 1024
+            if content_length > (
+                MAX_DOWNLOAD_MB
+                * 1024
+                * 1024
             ):
 
                 bot.send_message(
                     message.chat.id,
-                    "❌ File exceeds the size limit."
-                    + credit_footer(),
+                    "❌ File is too large."
+                    + credit_footer()
                 )
 
                 return
 
             filename = (
-                url.rstrip("/")
+                text.rstrip("/")
                 .split("/")[-1]
                 or "download.bin"
             )
 
             filename = re.sub(
-                r"[^a-zA-Z0-9._-]",
+                r"[^A-Za-z0-9._-]",
                 "_",
-                filename,
+                filename
             )
 
             path = RESULTS_DIR / filename
 
-            downloaded_size = 0
+            total = 0
 
             with open(
                 path,
-                "wb",
+                "wb"
             ) as file:
 
                 for chunk in response.iter_content(
@@ -2537,205 +2314,96 @@ def text_router(message):
                     if not chunk:
                         continue
 
-                    downloaded_size += len(chunk)
+                    total += len(chunk)
 
-                    if (
-                        downloaded_size
-                        > MAX_DOWNLOAD_MB
+                    if total > (
+                        MAX_DOWNLOAD_MB
                         * 1024
                         * 1024
                     ):
 
                         raise ValueError(
-                            "File exceeded maximum size."
+                            "File exceeds size limit."
                         )
 
                     file.write(chunk)
 
             with open(
                 path,
-                "rb",
+                "rb"
             ) as file:
 
                 bot.send_document(
                     message.chat.id,
                     file,
                     caption=(
-                        "✅ <b>DOWNLOAD COMPLETE</b>\n\n"
-                        f"File: <b>{filename}</b>"
+                        "✅ Download complete."
                         + credit_footer()
                     ),
-                    reply_markup=tools_keyboard(),
+                    reply_markup=tools_keyboard()
                 )
 
             path.unlink(
                 missing_ok=True
             )
 
-        except Exception as error:
+        except Exception as exc:
 
             bot.send_message(
                 message.chat.id,
-                "❌ <b>DOWNLOAD FAILED</b>\n\n"
-                f"<code>{error}</code>"
-                + credit_footer(),
+                f"❌ Download failed: {exc}"
+                + credit_footer()
             )
 
         user_state.pop(
             uid,
-            None,
+            None
         )
 
         return
 
-    # ─────────────────────────────────────────
-    # GLOBAL CHAT
-    # ─────────────────────────────────────────
-
-    if action == "global_chat":
-
-        if len(text) > MAX_BROADCAST:
-
-            bot.send_message(
-                message.chat.id,
-                f"❌ Maximum "
-                f"{MAX_BROADCAST} characters."
-                + credit_footer(),
-            )
-
-            return
-
-        users = get_users()
-
-        sent = 0
-
-        for user_id in users:
-
-            try:
-
-                bot.send_message(
-                    int(user_id),
-                    "🌐 <b>GLOBAL ANNOUNCEMENT</b>\n\n"
-                    + text
-                    + credit_footer(),
-                )
-
-                sent += 1
-
-            except Exception:
-                pass
-
-        bot.send_message(
-            message.chat.id,
-            f"✅ Announcement sent.\n"
-            f"Users reached: <b>{sent}</b>"
-            + credit_footer(),
-            reply_markup=tools_keyboard(),
-        )
-
-        user_state.pop(
-            uid,
-            None,
-        )
-
-        return
-
-    # ─────────────────────────────────────────
-    # PYTHON ENCODER METHOD
-    # ─────────────────────────────────────────
-
-    if action == "py_encrypt_method":
-
-        user_state[uid] = {
-            "action": "py_encrypt_upload",
-            "method": text,
-        }
-
-        bot.send_message(
-            message.chat.id,
-            f"🔐 Method selected:\n"
-            f"<b>{text}</b>\n\n"
-            "Now upload the Python file."
-            + credit_footer(),
-            reply_markup=cancel_keyboard(),
-        )
-
-        return
-
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
     # SPLIT
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
 
-    if action == "split_num":
-
-        lines = state.get(
-            "lines",
-            [],
-        )
+    if action == "split_lines":
 
         try:
 
-            if text.upper().startswith("L"):
+            per_file = int(text)
 
-                per_part = int(
-                    text[1:]
+            if per_file <= 0:
+                raise ValueError
+
+            lines = state.get(
+                "lines",
+                []
+            )
+
+            parts = [
+                lines[index:index + per_file]
+                for index in range(
+                    0,
+                    len(lines),
+                    per_file
                 )
-
-                if per_part <= 0:
-                    raise ValueError
-
-                parts = [
-                    lines[index:index + per_part]
-                    for index in range(
-                        0,
-                        len(lines),
-                        per_part,
-                    )
-                ]
-
-            else:
-
-                parts_count = int(text)
-
-                if (
-                    parts_count <= 0
-                    or parts_count > len(lines)
-                ):
-                    raise ValueError
-
-                per_part = (
-                    len(lines)
-                    + parts_count
-                    - 1
-                ) // parts_count
-
-                parts = [
-                    lines[index:index + per_part]
-                    for index in range(
-                        0,
-                        len(lines),
-                        per_part,
-                    )
-                ]
+            ]
 
             for index, part in enumerate(
                 parts,
-                start=1,
+                1
             ):
 
                 filename = (
                     f"part_{index}.txt"
                 )
 
-                path = (
-                    RESULTS_DIR
-                    / filename
-                )
+                path = RESULTS_DIR / filename
 
                 with open(
                     path,
                     "w",
-                    encoding="utf-8",
+                    encoding="utf-8"
                 ) as file:
 
                     file.write(
@@ -2745,17 +2413,17 @@ def text_router(message):
 
                 with open(
                     path,
-                    "rb",
+                    "rb"
                 ) as file:
 
                     bot.send_document(
                         message.chat.id,
                         file,
                         caption=(
-                            f"✂ Part "
-                            f"<b>{index}/{len(parts)}</b>"
+                            f"📦 Part {index}/"
+                            f"{len(parts)}"
                             + credit_footer()
-                        ),
+                        )
                     )
 
                 path.unlink(
@@ -2764,62 +2432,47 @@ def text_router(message):
 
             bot.send_message(
                 message.chat.id,
-                f"✅ <b>SPLIT COMPLETE</b>\n\n"
-                f"Created: <b>{len(parts)}</b> files."
+                f"✅ Split into {len(parts)} files."
                 + credit_footer(),
-                reply_markup=tools_keyboard(),
+                reply_markup=tools_keyboard()
             )
 
-        except Exception:
+        except ValueError:
 
             bot.send_message(
                 message.chat.id,
-                "❌ Invalid split value."
-                + credit_footer(),
+                "❌ Send a valid number."
+                + credit_footer()
             )
-
-            return
 
         user_state.pop(
             uid,
-            None,
+            None
         )
 
         return
 
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
     # MERGE DONE
-    # ─────────────────────────────────────────
+    # --------------------------------------------------------
 
-    if (
-        text == "/done"
-        and action == "merge"
-    ):
+    if action == "merge" and text == "/done":
 
         files = state.get(
             "files",
-            [],
+            []
         )
-
-        if not files:
-
-            bot.send_message(
-                message.chat.id,
-                "❌ No files received."
-                + credit_footer(),
-            )
-
-            return
 
         merged = []
 
         for file_lines in files:
-            merged.extend(file_lines)
+            merged.extend(
+                file_lines
+            )
 
         filename = (
-            "merged_"
-            f"{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-            ".txt"
+            f"merged_"
+            f"{int(time.time())}.txt"
         )
 
         path = RESULTS_DIR / filename
@@ -2827,7 +2480,7 @@ def text_router(message):
         with open(
             path,
             "w",
-            encoding="utf-8",
+            encoding="utf-8"
         ) as file:
 
             file.write(
@@ -2837,19 +2490,18 @@ def text_router(message):
 
         with open(
             path,
-            "rb",
+            "rb"
         ) as file:
 
             bot.send_document(
                 message.chat.id,
                 file,
                 caption=(
-                    "📎 <b>MERGE COMPLETE</b>\n\n"
-                    f"Files: <b>{len(files)}</b>\n"
-                    f"Lines: <b>{len(merged):,}</b>"
+                    f"✅ Merged {len(files)} files\n"
+                    f"Total lines: {len(merged):,}"
                     + credit_footer()
                 ),
-                reply_markup=tools_keyboard(),
+                reply_markup=tools_keyboard()
             )
 
         path.unlink(
@@ -2858,60 +2510,73 @@ def text_router(message):
 
         user_state.pop(
             uid,
-            None,
+            None
         )
 
         return
 
 
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
 # ERROR HANDLER
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+
 
 @bot.message_handler(
-    content_types=[
-        "photo",
-        "video",
-        "audio",
-        "voice",
-        "sticker",
-    ]
+    commands=["status"]
 )
-def unsupported_content(message):
+def bot_status(message):
 
     bot.send_message(
         message.chat.id,
-        "ℹ️ This content type isn't supported "
-        "by the current utility."
-        + credit_footer(),
+        "🟢 <b>ZYPHRAGEN ONLINE</b>\n\n"
+        f"Owner: {OWNER_USERNAME}\n"
+        f"Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+        + credit_footer()
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-# RUN
-# ═══════════════════════════════════════════════════════════════
+# ============================================================
+# START
+# ============================================================
 
-if __name__ == "__main__":
+
+def run_bot():
 
     print("=" * 60)
-    print("       ✦ NELZRYZZ GEN ✦")
-    print("       Premium Generator & Utility Bot")
-    print("       Created by @nelzryzz")
+    print(" ZYPHRAGEN")
+    print(" Premium Generator & Tools")
+    print(" Owner: @nelzryzz")
     print("=" * 60)
-
-    print(
-        f"Admin IDs: {len(ADMIN_IDS)}"
-    )
-
-    print(
-        f"Categories: {len(CATEGORIES)}"
-    )
-
-    print(
-        "Bot starting..."
-    )
 
     bot.infinity_polling(
         timeout=60,
         long_polling_timeout=60,
+        skip_pending=True
+    )
+
+
+if __name__ == "__main__":
+
+    # Render's Web Service requires an HTTP server.
+    # Gunicorn normally starts Flask.
+    #
+    # The bot itself is started in a background thread
+    # when this module is imported.
+
+    threading.Thread(
+        target=run_bot,
+        daemon=True
+    ).start()
+
+    port = int(
+        os.getenv(
+            "PORT",
+            "10000"
+        )
+    )
+
+    app.run(
+        host="0.0.0.0",
+        port=port,
+        threaded=True
     )
